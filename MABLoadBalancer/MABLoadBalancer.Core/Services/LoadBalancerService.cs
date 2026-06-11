@@ -1,0 +1,266 @@
+﻿using System.Diagnostics;
+using MABLoadBalancer.Core.Models;
+using MABLoadBalancer.Core.Strategies;
+
+namespace MABLoadBalancer.Core.Services;
+
+/// <summary>
+/// Main service for load balancing
+/// </summary>
+public class LoadBalancerService
+{
+    private readonly List<WorkerNode> _workers = [];
+
+    private readonly Dictionary<string, ILoadBalancingStrategy> _strategies = [];
+
+    private readonly HttpClient _httpClient;
+
+    private readonly object _lock = new();
+
+    public IReadOnlyList<WorkerNode> Workers => _workers.AsReadOnly();
+    public IReadOnlyDictionary<string, ILoadBalancingStrategy> Strategies => _strategies;
+
+    public LoadBalancerService(HttpClient httpClient)
+    {
+        _httpClient = httpClient ?? throw new ArgumentNullException(nameof(httpClient));
+    }
+
+    /// <summary>
+    /// Add worker to pool
+    /// </summary>
+    public void AddWorker(WorkerNode worker)
+    {
+        lock (_lock)
+        {
+            if (_workers.Any(w => w.Id == worker.Id))
+                throw new InvalidOperationException($"Worker with ID {worker.Id} already exists");
+
+            _workers.Add(worker);
+        }
+    }
+
+    public void AddStrategy(string key, ILoadBalancingStrategy strategy)
+    {
+        lock (_lock)
+        {
+            _strategies[key] = strategy;
+        }
+    }
+
+    /// <summary>
+    /// Execute request with the chosen balancing strategy
+    /// </summary>
+    public async Task<RequestResult> ExecuteRequestAsync(
+        string strategyKey,
+        WorkerMode mode = WorkerMode.Simple)
+    {
+        if (!_strategies.TryGetValue(strategyKey, out var strategy))
+            throw new ArgumentException($"Strategy '{strategyKey}' not found");
+
+        WorkerNode selectedWorker;
+        List<WorkerNode> workersCopy;
+
+        lock (_lock)
+        {
+            workersCopy = [.. _workers];
+        }
+
+        selectedWorker = strategy.SelectWorker(workersCopy);
+
+        lock (_lock)
+        {
+            selectedWorker = strategy.SelectWorker([.. _workers]);
+        }
+
+        var path = GetPathByMode(mode);
+        var stopwatch = Stopwatch.StartNew();
+        RequestResult result;
+
+        try
+        {
+            var url = $"{selectedWorker.Endpoint.TrimEnd('/')}{path}";
+            var response = await _httpClient.GetAsync(url);
+            stopwatch.Stop();
+
+            if (response.IsSuccessStatusCode)
+            {
+                var responseData = await response.Content.ReadAsStringAsync();
+                result = RequestResult.CreateSuccess(
+                    selectedWorker.Id,
+                    selectedWorker.Name,
+                    stopwatch.Elapsed.TotalMilliseconds,
+                    responseData
+                );
+            }
+            else
+            {
+                result = RequestResult.CreateFailure(
+                    selectedWorker.Id,
+                    selectedWorker.Name,
+                    $"HTTP {response.StatusCode}",
+                    stopwatch.Elapsed.TotalMilliseconds
+                );
+            }
+        }
+        catch (Exception ex)
+        {
+            stopwatch.Stop();
+            result = RequestResult.CreateFailure(
+                selectedWorker.Id,
+                selectedWorker.Name,
+                ex.Message,
+                stopwatch.Elapsed.TotalMilliseconds
+            );
+        }
+
+        lock (_lock)
+        {
+            strategy.HandleResult(selectedWorker, result);
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// Run a batch of requests for testing
+    /// </summary>
+    public async Task<List<RequestResult>> ExecuteBatchAsync(
+        string strategyKey,
+        int requestCount,
+        int concurrency = 10,
+        WorkerMode mode = WorkerMode.Simple)
+    {
+        var results = new List<RequestResult>();
+        var semaphore = new SemaphoreSlim(concurrency);
+        var tasks = new List<Task<RequestResult>>();
+
+        for (int i = 0; i < requestCount; i++)
+        {
+            await semaphore.WaitAsync();
+
+            var task = Task.Run(async () =>
+            {
+                try
+                {
+                    return await ExecuteRequestAsync(strategyKey, mode);
+                }
+                finally
+                {
+                    semaphore.Release();
+                }
+            });
+
+            tasks.Add(task);
+        }
+
+        var completedResults = await Task.WhenAll(tasks);
+        results.AddRange(completedResults);
+
+        return results;
+    }
+
+    /// <summary>
+    /// Get strategy statistics
+    /// </summary>
+    public LoadBalancerStats GetStatistics(string strategyKey)
+    {
+        if (!_strategies.TryGetValue(strategyKey, out var strategy))
+            throw new ArgumentException($"Strategy '{strategyKey}' not found");
+
+        lock (_lock)
+        {
+            return strategy.GetStatistics(_workers.ToList());
+        }
+    }
+
+    /// <summary>
+    /// Compares all strategies
+    /// </summary>
+    public ComparisonStats CompareStrategies()
+    {
+        lock (_lock)
+        {
+            var comparison = new ComparisonStats();
+
+            foreach (var kvp in _strategies)
+            {
+                var stats = kvp.Value.GetStatistics(_workers.ToList());
+                comparison.AlgorithmStats[kvp.Key] = stats;
+            }
+
+            if (comparison.AlgorithmStats.Any())
+            {
+                var best = comparison.AlgorithmStats
+                    .Where(s => s.Value.SuccessfulRequests > 0)
+                    .OrderBy(s => s.Value.AverageLatency)
+                    .FirstOrDefault();
+
+                comparison.BestAlgorithm = best.Key ?? "N/A";
+                comparison.BestAverageLatency = best.Value?.AverageLatency ?? 0;
+            }
+
+            return comparison;
+        }
+    }
+
+    /// <summary>
+    /// Resets statistics for all strategies and workers
+    /// </summary>
+    public void ResetAll()
+    {
+        lock (_lock)
+        {
+            foreach (var strategy in _strategies.Values)
+            {
+                strategy.Reset();
+            }
+
+            foreach (var worker in _workers)
+            {
+                worker.Reset();
+            }
+        }
+    }
+
+    public void ResetWorkers()
+    {
+        lock (_lock)
+        {
+            foreach (var worker in _workers)
+            {
+                worker.Reset();
+            }
+        }
+    }
+
+    public async Task PerformHealthCheckAsync()
+    {
+        var tasks = _workers.Select(async worker =>
+        {
+            try
+            {
+                var response = await _httpClient.GetAsync($"{worker.Endpoint}/health");
+                worker.IsHealthy = response.IsSuccessStatusCode;
+                worker.LastHealthCheck = DateTime.UtcNow;
+            }
+            catch
+            {
+                worker.IsHealthy = false;
+                worker.LastHealthCheck = DateTime.UtcNow;
+            }
+        });
+
+        await Task.WhenAll(tasks);
+    }
+
+    private static string GetPathByMode(WorkerMode mode)
+    {
+        return mode switch
+        {
+            WorkerMode.Simple => "/api/worker",
+            WorkerMode.Risky => "/api/worker/risky",
+            WorkerMode.Compute => "/api/worker/compute",
+            _ => "/api/worker"
+        };
+    }
+}

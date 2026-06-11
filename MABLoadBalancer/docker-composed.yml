@@ -1,0 +1,85 @@
+version: '3.8'
+services:
+  worker-fast:
+    build:
+      context: .
+      dockerfile: Dockerfile.worker
+    container_name: mab-worker-fast
+    environment:
+      - ASPNETCORE_URLS=http://+:5000
+      - WorkerName=Fast Worker
+      - WorkerDelay__Min=50
+      - WorkerDelay__Max=100
+      - DOTNET_RUNNING_IN_CONTAINER=true
+    networks:
+      - mab-network
+    healthcheck:
+      test: ["CMD-SHELL", "wget --no-verbose --tries=1 --spider http://localhost:5000/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+  worker-medium:
+    build:
+      context: .
+      dockerfile: Dockerfile.worker
+    container_name: mab-worker-medium
+    environment:
+      - ASPNETCORE_URLS=http://+:5000
+      - WorkerName=Medium Worker
+      - WorkerDelay__Min=200
+      - WorkerDelay__Max=300
+      - DOTNET_RUNNING_IN_CONTAINER=true
+    networks:
+      - mab-network
+    healthcheck:
+      test: ["CMD-SHELL", "wget --no-verbose --tries=1 --spider http://localhost:5000/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+  worker-slow:
+    build:
+      context: .
+      dockerfile: Dockerfile.worker
+    container_name: mab-worker-slow
+    environment:
+      - ASPNETCORE_URLS=http://+:5000
+      - WorkerName=Slow Worker
+      - WorkerDelay__Min=500
+      - WorkerDelay__Max=1000
+      - DOTNET_RUNNING_IN_CONTAINER=true
+    networks:
+      - mab-network
+    healthcheck:
+      test: ["CMD-SHELL", "wget --no-verbose --tries=1 --spider http://localhost:5000/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile.api
+    container_name: mab-api
+    environment:
+      - ASPNETCORE_URLS=http://+:5000
+      - DOTNET_RUNNING_IN_CONTAINER=true
+    ports:
+      - "5000:5000"
+    networks:
+      - mab-network
+    depends_on:
+      worker-fast:
+        condition: service_healthy
+      worker-medium:
+        condition: service_healthy
+      worker-slow:
+        condition: service_healthy
+
+networks:
+  mab-network:
+    driver: bridge

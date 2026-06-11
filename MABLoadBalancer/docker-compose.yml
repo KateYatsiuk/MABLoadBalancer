@@ -1,0 +1,90 @@
+version: '3.8'
+services:
+  worker-fast:
+    build:
+      context: ./MABLoadBalancer.Workers
+      dockerfile: Dockerfile
+    container_name: mab-worker-fast
+    environment:
+      - ASPNETCORE_URLS=http://0.0.0.0:5000
+      - WorkerName=Fast Worker
+      - WorkerDelay__Min=50
+      - WorkerDelay__Max=100
+      - DOTNET_RUNNING_IN_CONTAINER=true
+    networks:
+      - mab-network
+    # healthcheck:
+    #   test: ["CMD", "curl", "-f", "http://localhost:5000/health"]
+    #   interval: 15s
+    #   timeout: 10s
+    #   retries: 10
+    #   start_period: 40s
+
+  worker-medium:
+    build:
+      context: ./MABLoadBalancer.Workers
+      dockerfile: Dockerfile
+    container_name: mab-worker-medium
+    environment:
+      - ASPNETCORE_URLS=http://0.0.0.0:5000
+      - WorkerName=Medium Worker
+      - WorkerDelay__Min=200
+      - WorkerDelay__Max=300
+      - DOTNET_RUNNING_IN_CONTAINER=true
+    networks:
+      - mab-network
+    # healthcheck:
+    #   test: ["CMD", "curl", "-f", "http://localhost:5000/health"]
+    #   interval: 15s
+    #   timeout: 10s
+    #   retries: 10
+    #   start_period: 40s
+
+  worker-slow:
+    build:
+      context: ./MABLoadBalancer.Workers
+      dockerfile: Dockerfile
+    container_name: mab-worker-slow
+    environment:
+      - ASPNETCORE_URLS=http://0.0.0.0:5000
+      - WorkerName=Slow Worker
+      - WorkerDelay__Min=500
+      - WorkerDelay__Max=1000
+      - DOTNET_RUNNING_IN_CONTAINER=true
+    networks:
+      - mab-network
+    # healthcheck:
+    #   test: ["CMD", "curl", "-f", "http://localhost:5000/health"]
+    #   interval: 15s
+    #   timeout: 10s
+    #   retries: 10
+    #   start_period: 40s
+
+  api:
+    build:
+      context: ./MABLoadBalancer.API
+      dockerfile: Dockerfile
+    container_name: mab-api
+    environment:
+      - ASPNETCORE_URLS=http://0.0.0.0:5000
+      - DOTNET_RUNNING_IN_CONTAINER=true
+    ports:
+      - "5050:5000"
+    networks:
+      - mab-network
+    depends_on:
+      - worker-fast
+      - worker-medium
+      - worker-slow
+
+    # depends_on:
+    #   worker-fast:
+    #     condition: service_healthy
+    #   worker-medium:
+    #     condition: service_healthy
+    #   worker-slow:
+    #     condition: service_healthy
+
+networks:
+  mab-network:
+    driver: bridge

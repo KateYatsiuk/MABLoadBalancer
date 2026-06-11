@@ -1,0 +1,17 @@
+# Build output
+**/bin/
+**/obj/
+
+# IDE / Editor
+**/.vs/
+**/.vscode/
+**/.idea/
+
+# Git
+**/.git/
+
+# Node (ÿךשמ ÷)
+**/node_modules/
+
+# Logs
+**/*.log

@@ -1,0 +1,6 @@
+@MABLoadBalancer.Workers_HostAddress = http://localhost:5130
+
+GET {{MABLoadBalancer.Workers_HostAddress}}/weatherforecast/
+Accept: application/json
+
+###
