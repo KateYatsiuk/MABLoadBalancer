@@ -9,7 +9,7 @@ public interface IMabAlgorithm
     /// <summary>
     /// Worker selection based on MAB
     /// </summary>
-    /// <param name="workers">List of awailable workers</param>
+    /// <param name="workers">List of available workers</param>
     /// <returns>Selected worker</returns>
     WorkerNode SelectWorker(List<WorkerNode> workers);
 

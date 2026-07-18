@@ -3,7 +3,7 @@
 namespace MABLoadBalancer.Core.Algorithms;
 
 /// <summary>
-/// Epsilon-Greedy algorithm fpr Multi-Armed Bandit
+/// Epsilon-Greedy algorithm for Multi-Armed Bandit
 /// Balance between exploration and exploitation
 /// </summary>
 public class EpsilonGreedyMab : IMabAlgorithm

@@ -9,7 +9,7 @@ public enum WorkerMode
 }
 
 /// <summary>
-/// Representation of backend wprker (server)
+/// Representation of a backend worker (server)
 /// </summary>
 public class WorkerNode
 {
@@ -27,11 +27,11 @@ public class WorkerNode
     public double AverageReward => PullCount > 0 ? TotalReward / PullCount : 0.0;
 
     // Performance metrics
-    public double AverageLatency { get; private set; } = 0.0;
+    public double AverageLatency { get; private set; }
 
-    public int SuccessCount { get; set; } = 0;
+    public int SuccessCount { get; set; }
 
-    public int FailureCount { get; set; } = 0;
+    public int FailureCount { get; set; }
 
     public double SuccessRate => (SuccessCount + FailureCount) > 0
         ? (double)SuccessCount / (SuccessCount + FailureCount)
@@ -41,6 +41,8 @@ public class WorkerNode
     private readonly List<double> _latencyHistory = [];
 
     private const int MaxHistorySize = 100;
+
+    private const int MaxFailuresBeforeUnhealthy = 10;
 
     public bool IsHealthy { get; set; } = true;
 
@@ -69,7 +71,7 @@ public class WorkerNode
     {
         PullCount++;
         FailureCount++;
-        IsHealthy = FailureCount < 10;
+        IsHealthy = FailureCount < MaxFailuresBeforeUnhealthy;
     }
 
     public void Reset()

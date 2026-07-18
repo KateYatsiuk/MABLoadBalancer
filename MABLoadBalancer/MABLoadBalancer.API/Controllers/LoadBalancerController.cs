@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Mvc;
+using MABLoadBalancer.API.Models;
 using MABLoadBalancer.Core.Services;
 using MABLoadBalancer.Core.Models;
 
@@ -53,7 +54,7 @@ public class LoadBalancerController : ControllerBase
                 FailedRequests = results.Count(r => !r.Success),
                 AverageLatency = results.Where(r => r.Success).Average(r => r.LatencyMs),
                 Statistics = stats,
-                Results = [.. results.Take(10)] // only first 10 for example
+                Results = [.. results.Take(10)]
             });
         }
         catch (Exception ex)
@@ -115,19 +116,4 @@ public class LoadBalancerController : ControllerBase
         await _loadBalancer.PerformHealthCheckAsync();
         return Ok(new { message = "Health check completed", workers = _loadBalancer.Workers });
     }
-}
-
-public class BatchResponse
-{
-    public int TotalRequests { get; set; }
-
-    public int SuccessfulRequests { get; set; }
-
-    public int FailedRequests { get; set; }
-
-    public double AverageLatency { get; set; }
-
-    public LoadBalancerStats Statistics { get; set; } = new();
-
-    public List<RequestResult> Results { get; set; } = [];
 }

@@ -1,5 +1,5 @@
 using Microsoft.AspNetCore.Mvc;
-using System.Drawing;
+using MABLoadBalancer.Workers.Models;
 
 namespace MABLoadBalancer.Workers.Controllers;
 
@@ -21,10 +21,7 @@ public class WorkerController : ControllerBase
     [HttpGet]
     public async Task<ActionResult<WorkerResponse>> DoWork()
     {
-        var minDelay = _configuration.GetValue<int>("WorkerDelay:Min", 50);
-        var maxDelay = _configuration.GetValue<int>("WorkerDelay:Max", 100);
-        var workerName = _configuration.GetValue<string>("WorkerName", "Worker");
-
+        var (minDelay, maxDelay, workerName) = GetWorkerConfig();
         var delay = _random.Next(minDelay, maxDelay);
         await Task.Delay(delay);
 
@@ -43,9 +40,7 @@ public class WorkerController : ControllerBase
     [HttpGet("risky")]
     public async Task<ActionResult<WorkerResponse>> DoRiskyWork([FromQuery] double errorRate = 0.1)
     {
-        var minDelay = _configuration.GetValue<int>("WorkerDelay:Min", 50);
-        var maxDelay = _configuration.GetValue<int>("WorkerDelay:Max", 100);
-        var workerName = _configuration.GetValue<string>("WorkerName", "Worker");
+        var (minDelay, maxDelay, workerName) = GetWorkerConfig();
 
         if (_random.NextDouble() < errorRate)
         {
@@ -65,15 +60,13 @@ public class WorkerController : ControllerBase
     }
 
     /// <summary>
-    /// CPU-intensive operation
+    /// CPU-intensive operation - matrix multiplication
     /// </summary>
     /// TODO: check details
     [HttpGet("compute")]
     public async Task<ActionResult<WorkerResponse>> DoCompute([FromQuery] int size = 200)
     {
-        var minDelay = _configuration.GetValue<int>("WorkerDelay:Min", 50);
-        var maxDelay = _configuration.GetValue<int>("WorkerDelay:Max", 100);
-        var workerName = _configuration.GetValue<string>("WorkerName", "Worker");
+        var (minDelay, maxDelay, workerName) = GetWorkerConfig();
         var delay = _random.Next(minDelay, maxDelay);
         await Task.Delay(delay);
 
@@ -110,17 +103,11 @@ public class WorkerController : ControllerBase
             Data = new { size, checksum }
         });
     }
-}
 
-public class WorkerResponse
-{
-    public string WorkerName { get; set; } = string.Empty;
-
-    public int ProcessingTimeMs { get; set; }
-
-    public DateTime Timestamp { get; set; }
-
-    public string Message { get; set; } = string.Empty;
-
-    public object? Data { get; set; }
+    private (int MinDelay, int MaxDelay, string WorkerName) GetWorkerConfig() =>
+    (
+        _configuration.GetValue<int>("WorkerDelay:Min", 50),
+        _configuration.GetValue<int>("WorkerDelay:Max", 100),
+        _configuration.GetValue<string>("WorkerName", "Worker")!
+    );
 }

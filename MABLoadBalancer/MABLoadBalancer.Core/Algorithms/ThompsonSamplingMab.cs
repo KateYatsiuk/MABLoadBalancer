@@ -18,7 +18,7 @@ public class ThompsonSamplingMab : IMabAlgorithm
     {
         public double Alpha { get; set; } = 1.0; // Successes + 1
 
-        public double Beta { get; set; } = 1.0;  // Failures + 1
+        public double Beta { get; set; } = 1.0; // Failures + 1
 
         public double Sample(Random random)
         {
@@ -51,11 +51,12 @@ public class ThompsonSamplingMab : IMabAlgorithm
                 v = v * v * v;
                 double u = random.NextDouble();
 
-                // TODO: move calculation to var from if
-                if (u < 1.0 - 0.0331 * x * x * x * x)
+                double upperBound = 1.0 - 0.0331 * x * x * x * x;
+                if (u < upperBound)
                     return d * v;
 
-                if (Math.Log(u) < 0.5 * x * x + d * (1.0 - v + Math.Log(v)))
+                double logBound = 0.5 * x * x + d * (1.0 - v + Math.Log(v));
+                if (Math.Log(u) < logBound)
                     return d * v;
             }
         }

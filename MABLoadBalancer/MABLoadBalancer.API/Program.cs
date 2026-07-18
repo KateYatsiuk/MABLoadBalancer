@@ -54,7 +54,6 @@ builder.Services.AddSingleton<LoadBalancerService>(sp =>
         Endpoint = isDocker ? "http://worker-slow:5000" : "http://localhost:5003"
     });
 
-    // Додаємо стратегії
     service.AddStrategy("round-robin", new RoundRobinStrategy());
     service.AddStrategy("epsilon-greedy-01", new MabStrategy(new EpsilonGreedyMab(0.1)));
     service.AddStrategy("epsilon-greedy-02", new MabStrategy(new EpsilonGreedyMab(0.2)));
@@ -85,9 +84,16 @@ app.MapControllers();
 app.MapGet("/health", () => Results.Ok(new { status = "healthy", timestamp = DateTime.UtcNow }));
 
 var loadBalancer = app.Services.GetRequiredService<LoadBalancerService>();
-var _ = new Timer(async _ =>
+var lifetime = app.Services.GetRequiredService<IHostApplicationLifetime>();
+
+Timer? healthCheckTimer = null;
+lifetime.ApplicationStarted.Register(() =>
 {
-    await loadBalancer.PerformHealthCheckAsync();
-}, null, TimeSpan.Zero, TimeSpan.FromSeconds(30));
+    healthCheckTimer = new Timer(async _ =>
+    {
+        await loadBalancer.PerformHealthCheckAsync();
+    }, null, TimeSpan.Zero, TimeSpan.FromSeconds(30));
+});
+lifetime.ApplicationStopping.Register(() => healthCheckTimer?.Dispose());
 
 app.Run();

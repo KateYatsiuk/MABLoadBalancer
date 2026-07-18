@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Mvc;
+using MABLoadBalancer.API.Models;
 using MABLoadBalancer.Core.Services;
 using MABLoadBalancer.Core.Models;
 
@@ -68,26 +69,4 @@ public class StatsController : ControllerBase
 
         return Ok(aggregate);
     }
-}
-
-public class AggregateStats
-{
-    public int TotalWorkers { get; set; }
-
-    public int HealthyWorkers { get; set; }
-
-    public int TotalStrategies { get; set; }
-
-    public Dictionary<string, StrategyOverview> StrategyStats { get; set; } = new();
-}
-
-public class StrategyOverview
-{
-    public string Name { get; set; } = string.Empty;
-
-    public int TotalRequests { get; set; }
-
-    public double AverageLatency { get; set; }
-
-    public double SuccessRate { get; set; }
 }
