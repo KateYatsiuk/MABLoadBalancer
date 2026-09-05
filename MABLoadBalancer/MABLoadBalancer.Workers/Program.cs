@@ -17,3 +17,5 @@ Console.WriteLine($"Worker starting: {Environment.GetEnvironmentVariable("Worker
 Console.WriteLine($"Listening on: {Environment.GetEnvironmentVariable("ASPNETCORE_URLS")}");
 
 app.Run();
+
+public partial class Program;

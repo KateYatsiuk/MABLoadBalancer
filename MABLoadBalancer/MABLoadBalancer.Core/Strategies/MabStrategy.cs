@@ -144,8 +144,11 @@ public class MabStrategy : ILoadBalancingStrategy
                         AverageLatency = x.Value.AverageLatency,
                         AverageReward = x.Value.AverageReward,
                         TotalReward = x.Value.TotalReward,
-                        SelectionPercentage = x.Value.SelectionPercentage,
-                        IsHealthy = x.Value.IsHealthy
+                        SelectionPercentage = _totalRequests > 0
+                            ? (double)x.Value.RequestCount / _totalRequests * 100
+                            : 0,
+                        IsHealthy = workers.FirstOrDefault(w => w.Id == x.Key)?.IsHealthy
+                                    ?? x.Value.IsHealthy
                     })
             };
         }
