@@ -69,7 +69,7 @@ MABLoadBalancer/
 
 ## Запуск локально
 
-**Вимоги:** .NET 8 SDK
+**Вимоги:** .NET 10 SDK
 
 ## Запуск через Docker
 
