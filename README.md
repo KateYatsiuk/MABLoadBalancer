@@ -80,6 +80,44 @@ docker compose up --build
 
 API доступне за адресою **http://localhost:5050**.
 
+### Схема запуску в Docker
+
+```mermaid
+flowchart TB
+    User[Користувач або React Dashboard]
+    Compose[Docker Compose<br/>docker compose up --build]
+    Host[Хост-комп'ютер<br/>localhost:5050]
+
+    subgraph Network[mab-network<br/>Docker bridge network]
+        API[api container<br/>ASP.NET Core API<br/>порт 5000]
+        Fast[worker-fast container<br/>Fast Worker<br/>порт 5000]
+        Medium[worker-medium container<br/>Medium Worker<br/>порт 5000]
+        Slow[worker-slow container<br/>Slow Worker<br/>порт 5000]
+    end
+
+    User -->|HTTP запит| Host
+    Host -->|5050:5000| API
+    Compose -.->|створює та запускає| Network
+
+    API -->|http://worker-fast:5000| Fast
+    API -->|http://worker-medium:5000| Medium
+    API -->|http://worker-slow:5000| Slow
+
+    Fast -.->|50-100 мс| API
+    Medium -.->|200-300 мс| API
+    Slow -.->|500-1000 мс| API
+```
+
+### Як працює Docker-мережа (на localhost)
+
+- `docker compose up --build` створює образи та запускає чотири контейнери: API і три worker-сервіси.
+- Усі контейнери підключені до спільної Docker bridge-мережі `mab-network`.
+- API звертається до worker-сервісів за іменами Docker Compose: `worker-fast`, `worker-medium` і `worker-slow`.
+- Внутрішній порт кожного контейнера - `5000`. Однакові порти не конфліктують, оскільки контейнери ізольовані один від одного.
+- Лише API має зовнішнє відображення порту: `5050:5000`.
+- Тому з хост-комп'ютера API доступне через `http://localhost:5050`, а worker-сервіси напряму назовні не відкриваються.
+- API маршрутизує запити до worker-сервісів, вимірює latency та success rate і передає ці дані MAB-алгоритму.
+
 ## Довідник API
 
 ### Swagger UI
