@@ -4,6 +4,7 @@ using MABLoadBalancer.Core.Strategies;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
+using System.Net.Http.Json;
 using Xunit;
 
 namespace MABLoadBalancer.IntegrationTests;
@@ -97,19 +98,85 @@ public sealed class WorkerDegradationIntegrationTests
     }
 
     [Fact]
+    public async Task ResetScenario_RestartsDegradationInterval()
+    {
+        using var httpClient = _factory.CreateClient();
+
+        var first = await httpClient.GetAsync("/api/worker/risky?errorRate=0");
+        var reset = await httpClient.PostAsync("/api/worker/reset-scenario", content: null);
+        var afterReset = await httpClient.GetAsync("/api/worker/risky?errorRate=0");
+
+        Assert.True(first.IsSuccessStatusCode);
+        Assert.Equal(System.Net.HttpStatusCode.OK, reset.StatusCode);
+        Assert.True(afterReset.IsSuccessStatusCode);
+    }
+
+    [Fact]
     public async Task RiskyEndpoint_UsesConfiguredDegradationInterval()
     {
         using var httpClient = _factory.CreateClient();
 
-        var first = await httpClient.GetAsync("/api/worker/risky");
-        var degradedFirst = await httpClient.GetAsync("/api/worker/risky");
-        var degradedSecond = await httpClient.GetAsync("/api/worker/risky");
-        var recovered = await httpClient.GetAsync("/api/worker/risky");
+        var first = await httpClient.GetAsync("/api/worker/risky?errorRate=0");
+        var degradedFirst = await httpClient.GetAsync("/api/worker/risky?errorRate=0");
+        var degradedSecond = await httpClient.GetAsync("/api/worker/risky?errorRate=0");
+        var recovered = await httpClient.GetAsync("/api/worker/risky?errorRate=0");
 
         Assert.True(first.IsSuccessStatusCode);
         Assert.False(degradedFirst.IsSuccessStatusCode);
         Assert.False(degradedSecond.IsSuccessStatusCode);
         Assert.True(recovered.IsSuccessStatusCode);
+    }
+
+    [Fact]
+    public async Task ScenarioEndpoint_ReadsAndUpdatesSettings()
+    {
+        using var httpClient = _factory.CreateClient();
+        var original = await httpClient.GetFromJsonAsync<WorkerScenarioStatus>("/api/worker/scenario");
+        Assert.NotNull(original);
+
+        var updated = new WorkerScenarioSettings
+        {
+            Enabled = true,
+            StartRequest = 4,
+            EndRequest = 6,
+            MinDelay = 2,
+            MaxDelay = 4,
+            ErrorRate = 0.25
+        };
+
+        try
+        {
+            using var updateResponse = await httpClient.PutAsJsonAsync("/api/worker/scenario", updated);
+            Assert.True(updateResponse.IsSuccessStatusCode);
+
+            var status = await updateResponse.Content.ReadFromJsonAsync<WorkerScenarioStatus>();
+            Assert.NotNull(status);
+            Assert.Equal(updated.StartRequest, status!.Settings.StartRequest);
+            Assert.Equal(updated.ErrorRate, status.Settings.ErrorRate);
+        }
+        finally
+        {
+            await httpClient.PutAsJsonAsync("/api/worker/scenario", original!.Settings);
+        }
+    }
+
+    [Fact]
+    public async Task ScenarioEndpoint_RejectsInvalidSettings()
+    {
+        using var httpClient = _factory.CreateClient();
+        var invalid = new WorkerScenarioSettings
+        {
+            Enabled = true,
+            StartRequest = 10,
+            EndRequest = 5,
+            MinDelay = 800,
+            MaxDelay = 1000,
+            ErrorRate = 0.3
+        };
+
+        using var response = await httpClient.PutAsJsonAsync("/api/worker/scenario", invalid);
+
+        Assert.Equal(System.Net.HttpStatusCode.BadRequest, response.StatusCode);
     }
 }
 

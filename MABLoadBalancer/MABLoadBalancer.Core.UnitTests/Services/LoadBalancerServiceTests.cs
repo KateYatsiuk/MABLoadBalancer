@@ -118,6 +118,29 @@ public class LoadBalancerServiceTests
     }
 
     [Fact]
+    public async Task ResetWorkerScenarios_PostsResetRequestToWorkers()
+    {
+        var requests = new List<string>();
+        var handler = new FakeHttpMessageHandler(request =>
+        {
+            requests.Add($"{request.Method} {request.RequestUri}");
+            return new HttpResponseMessage(HttpStatusCode.OK);
+        });
+        var service = BuildService(handler, workers:
+        [
+            new WorkerNode { Id = "w1", Name = "W1", Endpoint = "http://worker1" },
+            new WorkerNode { Id = "w2", Name = "W2", Endpoint = "http://worker2" }
+        ]);
+
+        var results = await service.ResetWorkerScenariosAsync();
+
+        Assert.Equal(2, results.Count);
+        Assert.All(results.Values, Assert.True);
+        Assert.Contains("POST http://worker1/api/worker/reset-scenario", requests);
+        Assert.Contains("POST http://worker2/api/worker/reset-scenario", requests);
+    }
+
+    [Fact]
     public async Task PerformHealthCheckAsync_OnHealthyResponse_MarksWorkerHealthy()
     {
         var worker = new WorkerNode { Id = "w1", Name = "W1", Endpoint = "http://worker1", IsHealthy = false };

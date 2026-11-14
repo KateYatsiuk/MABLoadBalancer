@@ -42,7 +42,7 @@ public class WorkerController : ControllerBase
     public async Task<ActionResult<WorkerResponse>> DoRiskyWork([FromQuery] double errorRate = 0.1)
     {
         var (minDelay, maxDelay, workerName) = GetWorkerConfig();
-        var requestNumber = Interlocked.Increment(ref _requestState.RiskyRequestCount);
+        var requestNumber = _requestState.NextRiskyRequestNumber();
         var behavior = GetRiskyBehavior(requestNumber, minDelay, maxDelay, errorRate);
 
         if (Random.Shared.NextDouble() < behavior.ErrorRate)
@@ -59,6 +59,34 @@ public class WorkerController : ControllerBase
             ProcessingTimeMs = delay,
             Timestamp = DateTime.UtcNow,
             Message = $"Risky request processed by {workerName}"
+        });
+    }
+
+    [HttpGet("scenario")]
+    public ActionResult<WorkerScenarioStatus> GetScenario() => Ok(_requestState.GetStatus());
+
+    [HttpPut("scenario")]
+    public ActionResult<WorkerScenarioStatus> UpdateScenario([FromBody] WorkerScenarioSettings settings)
+    {
+        if (settings.StartRequest < 1 || settings.EndRequest < settings.StartRequest ||
+            settings.MinDelay < 0 || settings.MaxDelay <= settings.MinDelay ||
+            settings.ErrorRate < 0 || settings.ErrorRate > 1)
+        {
+            return BadRequest(new { error = "Invalid worker degradation scenario settings." });
+        }
+
+        _requestState.UpdateSettings(settings);
+        return Ok(_requestState.GetStatus());
+    }
+
+    [HttpPost("reset-scenario")]
+    public IActionResult ResetScenario()
+    {
+        _requestState.Reset();
+        return Ok(new
+        {
+            message = "Worker degradation scenario reset",
+            riskyRequestCount = _requestState.RiskyRequestCount
         });
     }
 
@@ -120,18 +148,19 @@ public class WorkerController : ControllerBase
         int normalMaxDelay,
         double normalErrorRate)
     {
-        var enabled = _configuration.GetValue<bool>("WorkerDegradation:Enabled", false);
-        var startRequest = _configuration.GetValue<long>("WorkerDegradation:StartRequest", 101);
-        var endRequest = _configuration.GetValue<long>("WorkerDegradation:EndRequest", 200);
+        var settings = _requestState.Settings;
+        var enabled = settings.Enabled;
+        var startRequest = settings.StartRequest;
+        var endRequest = settings.EndRequest;
 
         if (!enabled || requestNumber < startRequest || requestNumber > endRequest)
         {
             return (normalMinDelay, normalMaxDelay, normalErrorRate);
         }
 
-        var minDelay = _configuration.GetValue<int>("WorkerDegradation:MinDelay", 800);
-        var maxDelay = _configuration.GetValue<int>("WorkerDegradation:MaxDelay", 1000);
-        var errorRate = _configuration.GetValue<double>("WorkerDegradation:ErrorRate", 0.3);
+        var minDelay = settings.MinDelay;
+        var maxDelay = settings.MaxDelay;
+        var errorRate = settings.ErrorRate;
 
         return (
             Math.Max(0, minDelay),
@@ -142,5 +171,75 @@ public class WorkerController : ControllerBase
 
 public sealed class WorkerRequestState
 {
-    public long RiskyRequestCount;
+    private long _riskyRequestCount;
+    private readonly object _settingsLock = new();
+    private WorkerScenarioSettings _settings;
+
+    public WorkerRequestState(IConfiguration configuration)
+    {
+        _settings = new WorkerScenarioSettings
+        {
+            Enabled = configuration.GetValue<bool>("WorkerDegradation:Enabled", false),
+            StartRequest = configuration.GetValue<long>("WorkerDegradation:StartRequest", 101),
+            EndRequest = configuration.GetValue<long>("WorkerDegradation:EndRequest", 200),
+            MinDelay = configuration.GetValue<int>("WorkerDegradation:MinDelay", 800),
+            MaxDelay = configuration.GetValue<int>("WorkerDegradation:MaxDelay", 1000),
+            ErrorRate = configuration.GetValue<double>("WorkerDegradation:ErrorRate", 0.3)
+        };
+    }
+
+    public long RiskyRequestCount => Interlocked.Read(ref _riskyRequestCount);
+
+    public WorkerScenarioSettings Settings
+    {
+        get { lock (_settingsLock) return new WorkerScenarioSettings(_settings); }
+    }
+
+    public long NextRiskyRequestNumber() => Interlocked.Increment(ref _riskyRequestCount);
+
+    public void Reset() => Interlocked.Exchange(ref _riskyRequestCount, 0);
+
+    public void UpdateSettings(WorkerScenarioSettings settings)
+    {
+        lock (_settingsLock)
+        {
+            _settings = new WorkerScenarioSettings(settings);
+        }
+    }
+
+    public WorkerScenarioStatus GetStatus()
+    {
+        var settings = Settings;
+        var requestNumber = RiskyRequestCount;
+        var phase = !settings.Enabled ? "Disabled" :
+            requestNumber >= settings.StartRequest && requestNumber <= settings.EndRequest
+                ? "Degraded" : requestNumber > settings.EndRequest ? "Recovered" : "Normal";
+        return new WorkerScenarioStatus(settings, requestNumber, phase);
+    }
 }
+
+public sealed class WorkerScenarioSettings
+{
+    public WorkerScenarioSettings() { }
+    public WorkerScenarioSettings(WorkerScenarioSettings source)
+    {
+        Enabled = source.Enabled;
+        StartRequest = source.StartRequest;
+        EndRequest = source.EndRequest;
+        MinDelay = source.MinDelay;
+        MaxDelay = source.MaxDelay;
+        ErrorRate = source.ErrorRate;
+    }
+
+    public bool Enabled { get; set; }
+    public long StartRequest { get; set; } = 101;
+    public long EndRequest { get; set; } = 200;
+    public int MinDelay { get; set; } = 800;
+    public int MaxDelay { get; set; } = 1000;
+    public double ErrorRate { get; set; } = 0.3;
+}
+
+public sealed record WorkerScenarioStatus(
+    WorkerScenarioSettings Settings,
+    long RiskyRequestCount,
+    string Phase);

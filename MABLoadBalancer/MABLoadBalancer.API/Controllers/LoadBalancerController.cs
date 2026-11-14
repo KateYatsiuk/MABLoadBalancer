@@ -77,6 +77,13 @@ public class LoadBalancerController : ControllerBase
             foreach (var strategy in _loadBalancer.Strategies.Keys)
             {
                 _logger.LogInformation("Testing strategy: {Strategy}", strategy);
+                var scenarioResetResults = await _loadBalancer.ResetWorkerScenariosAsync();
+                if (scenarioResetResults.Any(result => !result.Value))
+                {
+                    throw new InvalidOperationException(
+                        $"Could not reset the worker degradation scenario before testing strategy '{strategy}'.");
+                }
+
                 await _loadBalancer.ExecuteBatchAsync(strategy, requestsPerStrategy, concurrency, mode);
                 _loadBalancer.ResetWorkers();
             }
@@ -108,6 +115,47 @@ public class LoadBalancerController : ControllerBase
     {
         _loadBalancer.ResetAll();
         return Ok(new { message = "Statistics reset successfully" });
+    }
+
+    [HttpGet("scenario")]
+    public async Task<ActionResult<WorkerScenarioStatus>> GetScenario()
+    {
+        return Ok(await _loadBalancer.GetWorkerScenarioAsync());
+    }
+
+    [HttpPut("scenario")]
+    public async Task<ActionResult<WorkerScenarioStatus>> UpdateScenario([FromBody] WorkerScenarioSettings settings)
+    {
+        if (settings.StartRequest < 1 || settings.EndRequest < settings.StartRequest ||
+            settings.MinDelay < 0 || settings.MaxDelay <= settings.MinDelay ||
+            settings.ErrorRate < 0 || settings.ErrorRate > 1)
+        {
+            return BadRequest(new { error = "Invalid worker degradation scenario settings." });
+        }
+
+        return Ok(await _loadBalancer.UpdateWorkerScenarioAsync(settings));
+    }
+
+    [HttpPost("reset-scenario")]
+    public async Task<ActionResult> ResetWorkerScenarios()
+    {
+        var results = await _loadBalancer.ResetWorkerScenariosAsync();
+        var failedWorkers = results.Where(result => !result.Value).Select(result => result.Key).ToList();
+
+        if (failedWorkers.Count > 0)
+        {
+            return StatusCode(502, new
+            {
+                error = "Failed to reset the scenario for one or more workers.",
+                workers = results
+            });
+        }
+
+        return Ok(new
+        {
+            message = "Worker scenarios reset successfully.",
+            workers = results
+        });
     }
 
     [HttpPost("health-check")]

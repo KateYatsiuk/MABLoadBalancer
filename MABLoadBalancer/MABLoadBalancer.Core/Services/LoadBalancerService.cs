@@ -1,4 +1,5 @@
-﻿using System.Diagnostics;
+using System.Diagnostics;
+using System.Net.Http.Json;
 using MABLoadBalancer.Core.Models;
 using MABLoadBalancer.Core.Strategies;
 
@@ -231,6 +232,63 @@ public class LoadBalancerService
             {
                 worker.Reset();
             }
+        }
+    }
+
+    public async Task<WorkerScenarioStatus> GetWorkerScenarioAsync(string workerId = "worker-1")
+    {
+        var worker = GetWorker(workerId);
+        var status = await _httpClient.GetFromJsonAsync<WorkerScenarioStatus>(
+            $"{worker.Endpoint.TrimEnd('/')}/api/worker/scenario");
+        return status ?? throw new InvalidOperationException($"Worker '{workerId}' returned an empty scenario status.");
+    }
+
+    public async Task<WorkerScenarioStatus> UpdateWorkerScenarioAsync(
+        WorkerScenarioSettings settings,
+        string workerId = "worker-1")
+    {
+        var worker = GetWorker(workerId);
+        using var response = await _httpClient.PutAsJsonAsync(
+            $"{worker.Endpoint.TrimEnd('/')}/api/worker/scenario", settings);
+        response.EnsureSuccessStatusCode();
+        var status = await response.Content.ReadFromJsonAsync<WorkerScenarioStatus>();
+        return status ?? throw new InvalidOperationException($"Worker '{workerId}' returned an empty scenario status.");
+    }
+
+    public async Task<IReadOnlyDictionary<string, bool>> ResetWorkerScenariosAsync()
+    {
+        var results = new Dictionary<string, bool>();
+        List<WorkerNode> workersCopy;
+
+        lock (_lock)
+        {
+            workersCopy = [.. _workers];
+        }
+
+        foreach (var worker in workersCopy)
+        {
+            try
+            {
+                using var response = await _httpClient.PostAsync(
+                    $"{worker.Endpoint.TrimEnd('/')}/api/worker/reset-scenario",
+                    content: null);
+                results[worker.Id] = response.IsSuccessStatusCode;
+            }
+            catch
+            {
+                results[worker.Id] = false;
+            }
+        }
+
+        return results;
+    }
+
+    private WorkerNode GetWorker(string workerId)
+    {
+        lock (_lock)
+        {
+            return _workers.FirstOrDefault(worker => worker.Id == workerId)
+                ?? throw new ArgumentException($"Worker '{workerId}' not found", nameof(workerId));
         }
     }
 
