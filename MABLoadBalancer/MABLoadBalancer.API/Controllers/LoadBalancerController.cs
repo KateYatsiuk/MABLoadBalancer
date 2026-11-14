@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Mvc;
 using MABLoadBalancer.API.Models;
 using MABLoadBalancer.Core.Services;
 using MABLoadBalancer.Core.Models;
+using MABLoadBalancer.API.Services;
 
 namespace MABLoadBalancer.API.Controllers;
 
@@ -10,11 +11,16 @@ namespace MABLoadBalancer.API.Controllers;
 public class LoadBalancerController : ControllerBase
 {
     private readonly LoadBalancerService _loadBalancer;
+    private readonly ExperimentReportWriterService _experimentReportWriterService;
     private readonly ILogger<LoadBalancerController> _logger;
 
-    public LoadBalancerController(LoadBalancerService loadBalancer, ILogger<LoadBalancerController> logger)
+    public LoadBalancerController(
+        LoadBalancerService loadBalancer,
+        ExperimentReportWriterService experimentReportWriterService,
+        ILogger<LoadBalancerController> logger)
     {
         _loadBalancer = loadBalancer;
+        _experimentReportWriterService = experimentReportWriterService;
         _logger = logger;
     }
 
@@ -94,6 +100,28 @@ public class LoadBalancerController : ControllerBase
         catch (Exception ex)
         {
             _logger.LogError(ex, "Error comparing strategies");
+            return StatusCode(500, new { error = ex.Message });
+        }
+    }
+
+    [HttpPost("experiment")]
+    public async Task<ActionResult<ExperimentReport>> RunExperiment(
+        [FromBody] ExperimentRequest request)
+    {
+        try
+        {
+            var report = await _loadBalancer.RunExperimentAsync(request);
+            var path = await _experimentReportWriterService.SaveAsync(report);
+            _logger.LogInformation("Experiment report {ExperimentId} saved to {Path}", report.Id, path);
+            return Ok(report);
+        }
+        catch (ArgumentOutOfRangeException ex)
+        {
+            return BadRequest(new { error = ex.Message });
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Error running experiment");
             return StatusCode(500, new { error = ex.Message });
         }
     }

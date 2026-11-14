@@ -76,6 +76,8 @@ services:
       - DOTNET_RUNNING_IN_CONTAINER=true
     ports:
       - "5050:5000"
+    volumes:
+      - ./data/experiments:/app/data/experiments
     networks:
       - mab-network
     depends_on:

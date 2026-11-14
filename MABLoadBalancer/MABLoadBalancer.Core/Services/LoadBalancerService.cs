@@ -17,6 +17,7 @@ public class LoadBalancerService
     private readonly HttpClient _httpClient;
 
     private readonly object _lock = new();
+    private readonly SemaphoreSlim _experimentLock = new(1, 1);
 
     public IReadOnlyList<WorkerNode> Workers => _workers.AsReadOnly();
     public IReadOnlyDictionary<string, ILoadBalancingStrategy> Strategies => _strategies;
@@ -281,6 +282,123 @@ public class LoadBalancerService
         }
 
         return results;
+    }
+
+    public async Task<ExperimentReport> RunExperimentAsync(ExperimentRequest request)
+    {
+        ValidateExperimentRequest(request);
+        await _experimentLock.WaitAsync();
+
+        try
+        {
+            var report = new ExperimentReport
+            {
+                StartedAt = DateTime.UtcNow,
+                Configuration = request
+            };
+            var strategies = Strategies.Keys.ToList();
+
+            for (var repetition = 1; repetition <= request.Repetitions; repetition++)
+            {
+                foreach (var strategy in strategies)
+                {
+                    ResetAll();
+                    var resetResults = await ResetWorkerScenariosAsync();
+                    if (resetResults.Any(result => !result.Value))
+                    {
+                        throw new InvalidOperationException(
+                            $"Could not reset the worker degradation scenario before repetition {repetition} and strategy '{strategy}'.");
+                    }
+
+                    await ExecuteBatchAsync(
+                        strategy,
+                        request.RequestsPerStrategy,
+                        request.Concurrency,
+                        request.Mode);
+
+                    var stats = GetStatistics(strategy);
+                    report.Samples.Add(new ExperimentSample
+                    {
+                        Repetition = repetition,
+                        Strategy = strategy,
+                        Mode = request.Mode,
+                        Requests = stats.TotalRequests,
+                        AverageLatency = stats.AverageLatency,
+                        SuccessRate = stats.SuccessRate,
+                        QualityScore = stats.QualityScore,
+                        SuccessfulRequests = stats.SuccessfulRequests,
+                        FailedRequests = stats.FailedRequests
+                    });
+                }
+            }
+
+            report.Summary = strategies
+                .Select(strategy => CreateExperimentSummary(
+                    strategy,
+                    report.Samples.Where(sample => sample.Strategy == strategy).ToList()))
+                .ToList();
+            report.BestStrategy = report.Summary
+                .OrderByDescending(summary => summary.QualityScore.Mean)
+                .FirstOrDefault()?.Strategy ?? "N/A";
+            report.CompletedAt = DateTime.UtcNow;
+            return report;
+        }
+        finally
+        {
+            _experimentLock.Release();
+        }
+    }
+
+    private static void ValidateExperimentRequest(ExperimentRequest request)
+    {
+        if (request.Repetitions < 1 || request.Repetitions > 100)
+            throw new ArgumentOutOfRangeException(nameof(request.Repetitions), "Repetitions must be between 1 and 100.");
+        if (request.RequestsPerStrategy < 1 || request.RequestsPerStrategy > 100_000)
+            throw new ArgumentOutOfRangeException(nameof(request.RequestsPerStrategy), "Requests per strategy must be between 1 and 100000.");
+        if (request.Concurrency < 1 || request.Concurrency > 1_000)
+            throw new ArgumentOutOfRangeException(nameof(request.Concurrency), "Concurrency must be between 1 and 1000.");
+    }
+
+    private static ExperimentStrategySummary CreateExperimentSummary(
+        string strategy,
+        IReadOnlyList<ExperimentSample> samples)
+    {
+        return new ExperimentStrategySummary
+        {
+            Strategy = strategy,
+            Samples = samples.Count,
+            AverageLatency = Summarize(samples.Select(sample => sample.AverageLatency)),
+            SuccessRate = Summarize(samples.Select(sample => sample.SuccessRate)),
+            QualityScore = Summarize(samples.Select(sample => sample.QualityScore))
+        };
+    }
+
+    private static ExperimentMetricSummary Summarize(IEnumerable<double> values)
+    {
+        var numbers = values.ToArray();
+        if (numbers.Length == 0) return new();
+
+        var mean = numbers.Average();
+        var variance = numbers.Length > 1
+            ? numbers.Sum(value => Math.Pow(value - mean, 2)) / (numbers.Length - 1)
+            : 0;
+        var standardDeviation = Math.Sqrt(variance);
+        var criticalValue = numbers.Length switch
+        {
+            1 => 0,
+            <= 5 => 2.776,
+            <= 10 => 2.262,
+            <= 20 => 2.093,
+            < 30 => 2.045,
+            _ => 1.96
+        };
+
+        return new ExperimentMetricSummary
+        {
+            Mean = mean,
+            StandardDeviation = standardDeviation,
+            ConfidenceInterval95 = criticalValue * standardDeviation / Math.Sqrt(numbers.Length)
+        };
     }
 
     private WorkerNode GetWorker(string workerId)
