@@ -65,7 +65,7 @@ public class LoadBalancerService
             workersCopy = [.. _workers];
         }
 
-        selectedWorker = strategy.SelectWorker(workersCopy);
+        // selectedWorker = strategy.SelectWorker(workersCopy);
 
         lock (_lock)
         {
@@ -192,11 +192,12 @@ public class LoadBalancerService
             {
                 var best = comparison.AlgorithmStats
                     .Where(s => s.Value.SuccessfulRequests > 0)
-                    .OrderBy(s => s.Value.AverageLatency)
+                    .OrderByDescending(s => s.Value.QualityScore)
                     .FirstOrDefault();
 
                 comparison.BestAlgorithm = best.Key ?? "N/A";
                 comparison.BestAverageLatency = best.Value?.AverageLatency ?? 0;
+                comparison.BestQualityScore = best.Value?.QualityScore ?? 0;
             }
 
             return comparison;

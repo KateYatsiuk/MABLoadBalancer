@@ -188,4 +188,54 @@ public class LoadBalancerServiceTests
 
         Assert.All(results, r => Assert.True(r.Success));
     }
+
+    [Fact]
+    public void CompareStrategies_PrefersReliableStrategyWhenLatencyOnlyWouldPreferUnreliableOne()
+    {
+        var fastButUnreliable = new LoadBalancerStats
+        {
+            AlgorithmName = "Fast but unreliable",
+            TotalRequests = 100,
+            SuccessfulRequests = 30,
+            FailedRequests = 70,
+            AverageLatency = 50
+        };
+        var slowerButReliable = new LoadBalancerStats
+        {
+            AlgorithmName = "Slower but reliable",
+            TotalRequests = 100,
+            SuccessfulRequests = 99,
+            FailedRequests = 1,
+            AverageLatency = 100
+        };
+
+        var service = BuildService(
+            strategies:
+            [
+                ("fast", new StaticStatsStrategy(fastButUnreliable)),
+                ("reliable", new StaticStatsStrategy(slowerButReliable))
+            ]);
+
+        var comparison = service.CompareStrategies();
+
+        Assert.Equal("reliable", comparison.BestAlgorithm);
+        Assert.Equal(slowerButReliable.QualityScore, comparison.BestQualityScore);
+    }
+
+    private sealed class StaticStatsStrategy(LoadBalancerStats statistics) : ILoadBalancingStrategy
+    {
+        public string Name => statistics.AlgorithmName;
+
+        public WorkerNode SelectWorker(List<WorkerNode> workers) => workers[0];
+
+        public void HandleResult(WorkerNode worker, RequestResult result)
+        {
+        }
+
+        public LoadBalancerStats GetStatistics(List<WorkerNode> workers) => statistics;
+
+        public void Reset()
+        {
+        }
+    }
 }

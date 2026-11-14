@@ -86,6 +86,33 @@ public sealed class CoreWorkerIntegrationTests
     }
 }
 
+public sealed class WorkerDegradationIntegrationTests
+    : IClassFixture<DegradedWorkerWebApplicationFactory>
+{
+    private readonly DegradedWorkerWebApplicationFactory _factory;
+
+    public WorkerDegradationIntegrationTests(DegradedWorkerWebApplicationFactory factory)
+    {
+        _factory = factory;
+    }
+
+    [Fact]
+    public async Task RiskyEndpoint_UsesConfiguredDegradationInterval()
+    {
+        using var httpClient = _factory.CreateClient();
+
+        var first = await httpClient.GetAsync("/api/worker/risky");
+        var degradedFirst = await httpClient.GetAsync("/api/worker/risky");
+        var degradedSecond = await httpClient.GetAsync("/api/worker/risky");
+        var recovered = await httpClient.GetAsync("/api/worker/risky");
+
+        Assert.True(first.IsSuccessStatusCode);
+        Assert.False(degradedFirst.IsSuccessStatusCode);
+        Assert.False(degradedSecond.IsSuccessStatusCode);
+        Assert.True(recovered.IsSuccessStatusCode);
+    }
+}
+
 public sealed class WorkerWebApplicationFactory : WebApplicationFactory<Program>
 {
     protected override void ConfigureWebHost(IWebHostBuilder builder)
@@ -98,6 +125,29 @@ public sealed class WorkerWebApplicationFactory : WebApplicationFactory<Program>
                 ["WorkerName"] = "Integration Worker",
                 ["WorkerDelay:Min"] = "0",
                 ["WorkerDelay:Max"] = "1"
+            });
+        });
+    }
+}
+
+public sealed class DegradedWorkerWebApplicationFactory : WebApplicationFactory<Program>
+{
+    protected override void ConfigureWebHost(IWebHostBuilder builder)
+    {
+        builder.UseEnvironment("Testing");
+        builder.ConfigureAppConfiguration((_, configuration) =>
+        {
+            configuration.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["WorkerName"] = "Degraded Integration Worker",
+                ["WorkerDelay:Min"] = "0",
+                ["WorkerDelay:Max"] = "1",
+                ["WorkerDegradation:Enabled"] = "true",
+                ["WorkerDegradation:StartRequest"] = "2",
+                ["WorkerDegradation:EndRequest"] = "3",
+                ["WorkerDegradation:MinDelay"] = "0",
+                ["WorkerDegradation:MaxDelay"] = "1",
+                ["WorkerDegradation:ErrorRate"] = "1"
             });
         });
     }

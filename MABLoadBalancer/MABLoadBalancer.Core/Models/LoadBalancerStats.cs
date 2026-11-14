@@ -30,6 +30,15 @@ public class LoadBalancerStats
         ? (double)SuccessfulRequests / TotalRequests * 100
         : 0;
 
+    /// <summary>
+    /// Evaluation metric combining reliability and latency.
+    /// This is separate from the reward used internally by MAB algorithms.
+    /// </summary>
+    public double QualityScore =>
+        SuccessfulRequests > 0 && AverageLatency > 0
+            ? (SuccessRate / 100.0) * (1000.0 / AverageLatency)
+            : 0;
+
     public TimeSpan Uptime => DateTime.UtcNow - StartTime;
 }
 
@@ -66,6 +75,8 @@ public class ComparisonStats
     public string BestAlgorithm { get; set; } = string.Empty;
 
     public double BestAverageLatency { get; set; }
+
+    public double BestQualityScore { get; set; }
 
     public DateTime ComparisonTime { get; set; } = DateTime.UtcNow;
 }

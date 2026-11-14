@@ -8,11 +8,12 @@ namespace MABLoadBalancer.Workers.Controllers;
 public class WorkerController : ControllerBase
 {
     private readonly IConfiguration _configuration;
-    private readonly Random _random = new();
+    private readonly WorkerRequestState _requestState;
 
-    public WorkerController(IConfiguration configuration)
+    public WorkerController(IConfiguration configuration, WorkerRequestState requestState)
     {
         _configuration = configuration;
+        _requestState = requestState;
     }
 
     /// <summary>
@@ -22,7 +23,7 @@ public class WorkerController : ControllerBase
     public async Task<ActionResult<WorkerResponse>> DoWork()
     {
         var (minDelay, maxDelay, workerName) = GetWorkerConfig();
-        var delay = _random.Next(minDelay, maxDelay);
+        var delay = Random.Shared.Next(minDelay, maxDelay);
         await Task.Delay(delay);
 
         return Ok(new WorkerResponse
@@ -41,13 +42,15 @@ public class WorkerController : ControllerBase
     public async Task<ActionResult<WorkerResponse>> DoRiskyWork([FromQuery] double errorRate = 0.1)
     {
         var (minDelay, maxDelay, workerName) = GetWorkerConfig();
+        var requestNumber = Interlocked.Increment(ref _requestState.RiskyRequestCount);
+        var behavior = GetRiskyBehavior(requestNumber, minDelay, maxDelay, errorRate);
 
-        if (_random.NextDouble() < errorRate)
+        if (Random.Shared.NextDouble() < behavior.ErrorRate)
         {
             return StatusCode(500, new { error = "Simulated worker failure" });
         }
 
-        var delay = _random.Next(minDelay, maxDelay);
+        var delay = Random.Shared.Next(behavior.MinDelay, behavior.MaxDelay);
         await Task.Delay(delay);
 
         return Ok(new WorkerResponse
@@ -67,7 +70,7 @@ public class WorkerController : ControllerBase
     public async Task<ActionResult<WorkerResponse>> DoCompute([FromQuery] int size = 200)
     {
         var (minDelay, maxDelay, workerName) = GetWorkerConfig();
-        var delay = _random.Next(minDelay, maxDelay);
+        var delay = Random.Shared.Next(minDelay, maxDelay);
         await Task.Delay(delay);
 
         var startTime = DateTime.UtcNow;
@@ -110,4 +113,34 @@ public class WorkerController : ControllerBase
         _configuration.GetValue<int>("WorkerDelay:Max", 100),
         _configuration.GetValue<string>("WorkerName", "Worker")!
     );
+
+    private (int MinDelay, int MaxDelay, double ErrorRate) GetRiskyBehavior(
+        long requestNumber,
+        int normalMinDelay,
+        int normalMaxDelay,
+        double normalErrorRate)
+    {
+        var enabled = _configuration.GetValue<bool>("WorkerDegradation:Enabled", false);
+        var startRequest = _configuration.GetValue<long>("WorkerDegradation:StartRequest", 101);
+        var endRequest = _configuration.GetValue<long>("WorkerDegradation:EndRequest", 200);
+
+        if (!enabled || requestNumber < startRequest || requestNumber > endRequest)
+        {
+            return (normalMinDelay, normalMaxDelay, normalErrorRate);
+        }
+
+        var minDelay = _configuration.GetValue<int>("WorkerDegradation:MinDelay", 800);
+        var maxDelay = _configuration.GetValue<int>("WorkerDegradation:MaxDelay", 1000);
+        var errorRate = _configuration.GetValue<double>("WorkerDegradation:ErrorRate", 0.3);
+
+        return (
+            Math.Max(0, minDelay),
+            Math.Max(minDelay + 1, maxDelay),
+            Math.Clamp(errorRate, 0, 1));
+    }
+}
+
+public sealed class WorkerRequestState
+{
+    public long RiskyRequestCount;
 }

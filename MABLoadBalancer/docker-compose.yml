@@ -10,6 +10,12 @@ services:
       - WorkerName=Fast Worker
       - WorkerDelay__Min=50
       - WorkerDelay__Max=100
+      - WorkerDegradation__Enabled=true
+      - WorkerDegradation__StartRequest=101
+      - WorkerDegradation__EndRequest=200
+      - WorkerDegradation__MinDelay=800
+      - WorkerDegradation__MaxDelay=1000
+      - WorkerDegradation__ErrorRate=0.3
       - DOTNET_RUNNING_IN_CONTAINER=true
     networks:
       - mab-network
